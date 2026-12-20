@@ -13,6 +13,7 @@ Operational scripts for managing an [Indiekit](https://getindiekit.com) developm
 | `fork-resolve-conflicts.py`, `fork-resolve-package-json.py` | Helpers for resolving the merge conflicts `fork-sync.sh` leaves behind. |
 | `publish-all.sh` | **Publish** — find every `@rmdes/*` package whose version is not on npm, create its npm trusted-publisher config, and push a `v<version>` tag so its GitHub Actions `publish.yml` publishes via OIDC (no token, automatic provenance). Waits for the registry and links failed CI runs. |
 | `setup-trusted-publishing.sh` | **One-time / on template change** — install `templates/publish.yml` into published, non-alpha `@rmdes/*` repos (or the ones named) and fix `repository.url` to match the GitHub origin (required by trusted publishing). Commits; `--push` to push. |
+| [`translate-locales.mjs`](#translate-localesmjs) | **Draft translations** — print DeepL candidates for every string a locale directory is missing against its `en.json`, to review and paste into Localazy. Writes nothing. |
 
 ## Publishing to npm (trusted publishing)
 
@@ -262,3 +263,52 @@ prerelease, so it never picks up newer betas).
 `>=1.0.0-beta.25`, but several also depend on `@indiekit/util@^1.0.0-beta.29` — that
 floor advertises support for a release the code would break on. Check the package's own
 `@indiekit/*` dependencies before copying a sibling's range.
+
+## translate-locales.mjs
+
+Upstream manages translations through [Localazy](https://localazy.com/p/indiekit), whose own
+machine translation needs an Autopilot plan the project does not have. A DeepL Pro key can
+produce a first draft from here instead.
+
+This prints candidates to review and paste into Localazy. It **writes nothing**: Localazy stays
+the source of truth, because `publish.yml` downloads from it before publishing, and
+`localazy-upload.yml` uploads each `en.json` automatically on push to `main`.
+
+```sh
+# DEEPL_AUTH_KEY lives below .bashrc's non-interactive guard, so force an
+# interactive shell or the variable will not be visible:
+bash -ic 'node translate-locales.mjs ../indiekit-origin/packages/endpoint-posts/locales'
+
+node translate-locales.mjs --self-test   # the parts that need no API
+```
+
+Exits non-zero when any string needs a look, and prints the English beside each candidate plus
+the term that language already uses for "post", so a stray synonym is obvious.
+
+### Why it is not a plain loop over fetch
+
+Both of these were measured against the API on 2026-10-26:
+
+- **Plural forms must be sent with a real number.** `"%s post"` comes back as `"Message %s"`
+  (fr) and `"%s-Beitrag"` (de) — DeepL treats `%s` as an opaque token, reorders it, and cannot
+  inflect around a number it cannot see. Substituting `1`/`5` and restoring `%s` afterwards
+  also fixes the hard cases: `1 wpis` / `5 wpisów` (pl), `1 Beitrag, der` / `Beiträge, die` (de).
+- **Placeholders need protecting only when they are the whole string.** `{{{query}}}` inside a
+  sentence survives untouched, but `"{{{title}}}: {{{summary}}}"` came back as
+  `"{{{título}}}: {{{resumen}}}"` (es) and `"{{{शीर्षक}}}: {{{सारांश}}}"` (hi), because the brace
+  contents are then the only word-like thing present. Every string is therefore sent with its
+  placeholders wrapped in a tag DeepL is told to ignore.
+
+Typographic quotes are deliberately **not** protected — `« »` (fr), `„ ”` (pl), `” ”` (sv) are
+correct per language, so the placeholder check ignores quote characters.
+
+### What still needs a human
+
+Terminology drifts within a single language: French returned `%s message` for `count.one` but
+`%s article` for `countMatching.one`, neither matching the established "publication"; pt-BR gave
+`postagem` then `publicações`; Chinese switched measure words between `条` and `篇`. Serbian came
+back in Cyrillic although `sr.json` is romanised — the script flags that case, since a whole-file
+script mismatch is mechanically detectable, but the synonyms are left for review.
+
+Glossaries would help, and are available for 12 of the 14 languages (not Hindi or Serbian), but
+are not used: these strings get a human pass in Localazy anyway.
