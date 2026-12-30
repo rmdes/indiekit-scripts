@@ -87,8 +87,13 @@ fi
 registry_json() {
   curl -sf --max-time 20 "https://registry.npmjs.org/${1//\//%2F}" 2>/dev/null
 }
+# Asks for the one version, which npm does not cache. The package's full page may
+# be served from a cache for up to 5 minutes (max-age=300), and once reported a
+# version as missing that was already on npm (activitypub 4.1.0-beta.11).
 registry_has() {   # pkg version -> "true"/"false"
-  registry_json "$1" | node -p 'try{!!JSON.parse(require("fs").readFileSync(0,"utf8")).versions[process.argv[1]]}catch(e){false}' "$2" 2>/dev/null
+  local code
+  code=$(curl -s --max-time 20 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${1//\//%2F}/$2" 2>/dev/null)
+  [ "$code" = 200 ] && echo true || echo false
 }
 run_for_tag() {    # slug tag jq -> field of the newest publish.yml run for that tag
   gh run list --repo "$1" --workflow publish.yml --branch "$2" --limit 1 \
